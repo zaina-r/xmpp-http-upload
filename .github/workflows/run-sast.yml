@@ -67,10 +67,80 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
-          if [ -n "$SNYK_SAST" ]; then
-            npx --yes snyk code test --json-file-output=snyk_code_results.json || true
+          set +e
+          if [ -z "$SNYK_TOKEN" ]; then
+            echo "::warning::SNYK_TOKEN is not set; skipping Snyk Code."
+            cat <<'EOF' > snyk_code_results.json
+          {
+            "tool": "snyk_code",
+            "status": "skipped_no_token",
+            "exit_code": null,
+            "snyk_output": null
+          }
+          EOF
+            exit 0
+          fi
+
+          npx --yes snyk code test --json-file-output=snyk_code_raw.json
+          EXIT_CODE=$?
+          echo "Snyk Code finished with exit code: $EXIT_CODE"
+
+          case "$EXIT_CODE" in
+            0)
+              STATUS="completed_no_findings"
+              echo "Snyk Code completed with zero findings."
+              ;;
+            1)
+              STATUS="completed_with_findings"
+              echo "Snyk Code completed with findings."
+              ;;
+            2)
+              STATUS="cli_error"
+              echo "::warning::Snyk Code returned exit code 2 (CLI or scan error)."
+              ;;
+            3)
+              STATUS="no_supported_projects"
+              echo "::warning::Snyk Code returned exit code 3 (no supported projects detected)."
+              ;;
+            *)
+              STATUS="unknown_exit_code"
+              echo "::warning::Snyk Code returned unexpected exit code $EXIT_CODE."
+              ;;
+          esac
+
+          if [ -f snyk_code_raw.json ]; then
+            python3 - <<'PY'
+          import json, os
+
+          status = os.environ["STATUS"]
+          exit_code = int(os.environ["EXIT_CODE"])
+          with open("snyk_code_raw.json", "r", encoding="utf-8") as f:
+              raw_data = json.load(f)
+
+          wrapped = {
+              "tool": "snyk_code",
+              "status": status,
+              "exit_code": exit_code,
+              "snyk_output": raw_data,
+          }
+          with open("snyk_code_results.json", "w", encoding="utf-8") as f:
+              json.dump(wrapped, f, indent=2)
+          PY
+            rm -f snyk_code_raw.json
           else
-            echo "SNYK_TOKEN not set; skipping Snyk Code."
+            # Snyk Code omits --json-file-output when no issues are found (exit 0) or on error/no-project exits
+            python3 - <<'PY'
+          import json, os
+
+          wrapped = {
+              "tool": "snyk_code",
+              "status": os.environ["STATUS"],
+              "exit_code": int(os.environ["EXIT_CODE"]),
+              "snyk_output": None,
+          }
+          with open("snyk_code_results.json", "w", encoding="utf-8") as f:
+              json.dump(wrapped, f, indent=2)
+          PY
           fi
 
       - name: Initialize CodeQL
