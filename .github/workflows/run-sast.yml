@@ -1,0 +1,101 @@
+name: Python SAST
+
+on:
+  workflow_dispatch:
+    inputs:
+      record_id:
+        description: "Record ID"
+        required: true
+        type: string
+      state:
+        description: "pre_fix or post_fix"
+        required: true
+        type: string
+      commit_sha:
+        description: "Commit SHA"
+        required: true
+        type: string
+      target_file:
+        description: "Optional relative .py file path"
+        required: false
+        type: string
+
+jobs:
+  sast-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Semgrep
+        run: pip install --quiet semgrep
+
+      - name: Run Semgrep CE (OSS / single-function)
+        run: |
+          if [ -n "${{ inputs.target_file }}" ]; then
+            semgrep scan --oss-only --config p/python --json-output semgrep_ce_results.json "${{ inputs.target_file }}" || true
+          else
+            semgrep scan --oss-only --config p/python --json-output semgrep_ce_results.json . || true
+          fi
+
+      - name: Run Semgrep AppSec
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          if [ -n "$SEMGREP_APP_TOKEN" ]; then
+            if [ -n "${{ inputs.target_file }}" ]; then
+              semgrep scan --pro --config p/python --json-output semgrep_appsec_results.json "${{ inputs.target_file }}" || true
+            else
+              semgrep scan --pro --config p/python --json-output semgrep_appsec_results.json . || true
+            fi
+          else
+            echo "SEMGREP_APP_TOKEN not set; skipping Semgrep AppSec."
+          fi
+
+      - name: Run Snyk Code
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          if [ -n "$SNYK_TOKEN" ]; then
+            npx --yes snyk code test --json-file-output=snyk_code_results.json || true
+          else
+            echo "SNYK_TOKEN not set; skipping Snyk Code."
+          fi
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: python
+          queries: security-extended
+
+      - name: Autobuild / Prepare CodeQL database
+        uses: github/codeql-action/autobuild@v4
+
+      - name: Perform CodeQL Analysis (SARIF output)
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "${{ inputs.record_id }}-${{ inputs.state }}"
+          output: codeql_results.sarif
+          upload: false
+
+      - name: Upload SAST artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-${{ inputs.record_id }}-${{ inputs.state }}-${{ inputs.commit_sha }}
+          path: |
+            semgrep_ce_results.json
+            semgrep_appsec_results.json
+            snyk_code_results.json
+            codeql_results.sarif
+          if-no-files-found: ignore
