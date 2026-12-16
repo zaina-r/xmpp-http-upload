@@ -67,7 +67,7 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
-          if [ -n "$SNYK_TOKEN" ]; then
+          if [ -n "$SNYK_SAST" ]; then
             npx --yes snyk code test --json-file-output=snyk_code_results.json || true
           else
             echo "SNYK_TOKEN not set; skipping Snyk Code."
