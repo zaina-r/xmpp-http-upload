@@ -65,11 +65,11 @@ jobs:
 
       - name: Run Snyk Code
         env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_TOKEN: ${{ secrets.SNYK_SAST }}
         run: |
           set +e
           if [ -z "$SNYK_TOKEN" ]; then
-            echo "::warning::SNYK_TOKEN is not set; skipping Snyk Code."
+            echo "::warning::SNYK_SAST secret is empty or not set; skipping Snyk Code."
             cat <<'EOF' > snyk_code_results.json
           {
             "tool": "snyk_code",
@@ -108,6 +108,8 @@ jobs:
               ;;
           esac
 
+          export EXIT_CODE STATUS
+
           if [ -f snyk_code_raw.json ]; then
             python3 - <<'PY'
           import json, os
@@ -128,7 +130,6 @@ jobs:
           PY
             rm -f snyk_code_raw.json
           else
-            # Snyk Code omits --json-file-output when no issues are found (exit 0) or on error/no-project exits
             python3 - <<'PY'
           import json, os
 
